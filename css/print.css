@@ -1,0 +1,19 @@
+/* print.css — Print stylesheet for Payroll Tracker */
+@media print {
+  .sidebar, .topbar, .filters-panel,
+  .btn-view, .btn-refresh, .btn-logout,
+  .pagination, .toast-container,
+  .modal-overlay { display: none !important; }
+
+  .main-content { margin-left: 0 !important; }
+  .page-body    { padding: 0 !important; }
+
+  body          { font-size: 11px; background: white; }
+  .table-card   { box-shadow: none; border: 1px solid #ccc; }
+  .stat-card    { box-shadow: none; }
+  .stats-grid   { grid-template-columns: repeat(5, 1fr); }
+
+  table         { page-break-inside: auto; }
+  tr            { page-break-inside: avoid; page-break-after: auto; }
+  thead         { display: table-header-group; }
+}

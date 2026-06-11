@@ -1,0 +1,956 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Dashboard — Payroll Tracker</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@400;600&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="css/styles.css" />
+  <link rel="stylesheet" href="css/print.css" />
+</head>
+<body>
+
+<div class="app-wrapper">
+
+  <!-- ── Sidebar ── -->
+  <aside class="sidebar" id="sidebar">
+    <div class="sidebar-brand">
+      <div class="s-icon">📋</div>
+      <div>
+        <div class="s-title">Payroll Tracker</div>
+        <div class="s-sub">Attendance Management</div>
+      </div>
+    </div>
+    <nav class="sidebar-nav">
+      <div class="nav-section">Main</div>
+      <button class="nav-item active" data-page="dashboard" onclick="APP.navigate('dashboard')">
+        <span class="nav-icon">🏠</span> Dashboard
+      </button>
+      <button class="nav-item" data-page="records" onclick="APP.navigate('records')">
+        <span class="nav-icon">📊</span> All Records
+      </button>
+      <div class="nav-section">Analysis</div>
+      <button class="nav-item" data-page="alerts" onclick="APP.navigate('alerts')">
+        <span class="nav-icon">⚠️</span> Alerts
+        <span id="alertBadge" style="margin-left:auto;background:#ef4444;color:#fff;border-radius:99px;font-size:.65rem;padding:1px 7px;font-weight:700;display:none">0</span>
+      </button>
+      <button class="nav-item" data-page="summary" onclick="APP.navigate('summary')">
+        <span class="nav-icon">📈</span> Summary
+      </button>
+    </nav>
+    <div class="sidebar-footer">
+      <div class="user-chip">
+        <div class="user-avatar" id="userAvatar">—</div>
+        <div class="user-info">
+          <div class="u-name" id="userName">—</div>
+          <div class="u-role" id="userRole">—</div>
+        </div>
+      </div>
+      <button class="btn-logout" onclick="AUTH.logout()">↩ Sign Out</button>
+    </div>
+  </aside>
+
+  <!-- ── Main Content ── -->
+  <div class="main-content">
+    <header class="topbar">
+      <div class="topbar-title">
+        <h2 id="pageTitle">Dashboard</h2>
+        <p id="pageSubtitle">Overview of all attendance records</p>
+      </div>
+      <div class="topbar-actions">
+        <span class="last-updated" id="lastUpdated"></span>
+        <button class="btn-refresh" id="btnExport" onclick="APP.exportCurrent()" style="display:none">
+          ⬇ Export CSV
+        </button>
+        <button class="btn-refresh" id="btnPrint" onclick="APP.printCurrent()" style="display:none">
+          🖨 Print
+        </button>
+        <button class="btn-refresh" id="btnRefresh" onclick="APP.loadData(true)">
+          🔄 Refresh
+        </button>
+      </div>
+    </header>
+
+    <main class="page-body" id="pageBody">
+      <div class="loading-state">
+        <div class="spinner"></div>
+        <span>Loading attendance records…</span>
+      </div>
+    </main>
+  </div>
+</div>
+
+<!-- ── View Detail Modal ── -->
+<div class="modal-overlay" id="modalOverlay" onclick="APP.closeModal(event)">
+  <div class="modal" id="modal">
+    <div class="modal-head">
+      <div>
+        <h3 id="modalTitle">Employee Detail</h3>
+        <p id="modalSubtitle"></p>
+      </div>
+      <button class="btn-close-modal" onclick="APP.closeModal(null, true)">✕</button>
+    </div>
+    <div class="modal-body" id="modalBody"></div>
+  </div>
+</div>
+
+<!-- ── Toast Container ── -->
+<div class="toast-container" id="toastContainer"></div>
+
+<script src="js/auth.js"></script>
+<script src="js/data.js"></script>
+<script src="js/ui.js"></script>
+<script>
+// ═══════════════════════════════════════════════════════════════
+//  APP — Main Application Controller
+// ═══════════════════════════════════════════════════════════════
+const APP = {
+  session:     null,
+  allRecords:  [],
+  filtered:    [],
+  currentPage: 1,
+  pageSize:    25,
+  currentView: "dashboard",
+  sortField:   "dateFiled",
+  sortDir:     "desc",
+  filters: {
+    search: "", branch: "", department: "",
+    position: "", status: "", dateFrom: "", dateTo: ""
+  },
+
+  // ── Init ────────────────────────────────────────────────────
+  async init() {
+    this.session = AUTH.requireAuth();
+    if (!this.session) return;
+
+    document.getElementById("userName").textContent   = this.session.name;
+    document.getElementById("userRole").textContent   = this.session.role.toUpperCase();
+    document.getElementById("userAvatar").textContent = this.session.name.charAt(0).toUpperCase();
+
+    await this.loadData();
+  },
+
+  // ── Data Loading ────────────────────────────────────────────
+  async loadData(refresh = false) {
+    UI.showLoading("pageBody", "Loading attendance records…");
+    try {
+      this.allRecords = await DATA.getRecords(refresh);
+      document.getElementById("lastUpdated").textContent =
+        "Updated " + new Date().toLocaleTimeString("en-PH");
+
+      // Alert badge
+      const alertCount = this.allRecords.filter(r => DATA.getStatus(r) !== "complete").length;
+      const badge = document.getElementById("alertBadge");
+      badge.textContent = alertCount;
+      badge.style.display = alertCount > 0 ? "inline" : "none";
+
+      this.populateFilters();
+      this.applyFilters();
+      this.renderCurrentPage();
+      if (refresh) UI.toast(`Refreshed — ${this.allRecords.length} records loaded.`, "success");
+    } catch (err) {
+      UI.showError("pageBody", err.message, "APP.loadData(true)");
+      UI.toast("Failed to load: " + err.message, "error");
+    }
+  },
+
+  // ── Navigation ──────────────────────────────────────────────
+  navigate(page) {
+    this.currentView = page;
+    this.currentPage = 1;
+    document.querySelectorAll(".nav-item").forEach(el =>
+      el.classList.toggle("active", el.dataset.page === page)
+    );
+    const meta = {
+      dashboard: ["Dashboard",   "Overview of all attendance records"],
+      records:   ["All Records", "Browse and filter every attendance entry"],
+      alerts:    ["Alerts",      "Records with missing time-in or time-out"],
+      summary:   ["Summary",     "Attendance breakdown by branch, department & date"],
+    };
+    document.getElementById("pageTitle").textContent    = meta[page][0];
+    document.getElementById("pageSubtitle").textContent = meta[page][1];
+
+    // Show export/print on data pages
+    const showTools = page === "records" || page === "alerts";
+    document.getElementById("btnExport").style.display = showTools ? "" : "none";
+    document.getElementById("btnPrint").style.display  = showTools ? "" : "none";
+
+    this.renderCurrentPage();
+  },
+
+  renderCurrentPage() {
+    switch (this.currentView) {
+      case "dashboard": this.renderDashboard(); break;
+      case "records":   this.renderRecords();   break;
+      case "alerts":    this.renderAlerts();    break;
+      case "summary":   this.renderSummary();   break;
+    }
+  },
+
+  // ── Filters ─────────────────────────────────────────────────
+  populateFilters() {
+    const branches  = DATA.getUniqueValues(this.allRecords, "branch");
+    const depts     = DATA.getUniqueValues(this.allRecords, "department");
+    const positions = DATA.getUniqueValues(this.allRecords, "position");
+
+    ["filterBranch", "filterBranch2"].forEach(id => {
+      const el = document.getElementById(id);
+      if (!el) return;
+      const cur = el.value;
+      el.innerHTML = `<option value="">All Branches</option>` +
+        branches.map(b => `<option value="${b}">${b}</option>`).join("");
+      el.value = this.filters.branch || cur;
+    });
+    ["filterDept", "filterDept2"].forEach(id => {
+      const el = document.getElementById(id);
+      if (!el) return;
+      el.innerHTML = `<option value="">All Departments</option>` +
+        depts.map(d => `<option value="${d}">${d}</option>`).join("");
+      el.value = this.filters.department;
+    });
+    const posEl = document.getElementById("filterPosition");
+    if (posEl) {
+      posEl.innerHTML = `<option value="">All Positions</option>` +
+        positions.map(p => `<option value="${p}">${p}</option>`).join("");
+      posEl.value = this.filters.position;
+    }
+  },
+
+  bindFilterEvents() {
+    const bind = (id, key) => {
+      const el = document.getElementById(id);
+      if (!el) return;
+      el.addEventListener("input", e => {
+        this.filters[key] = e.target.value;
+        this.currentPage  = 1;
+        this.applyFilters();
+        this.updateTableOnly();
+      });
+    };
+    bind("searchBar",      "search");
+    bind("filterBranch",   "branch");
+    bind("filterDept",     "department");
+    bind("filterPosition", "position");
+    bind("filterStatus",   "status");
+    bind("filterDateFrom", "dateFrom");
+    bind("filterDateTo",   "dateTo");
+
+    const clearBtn = document.getElementById("btnClearFilters");
+    if (clearBtn) clearBtn.addEventListener("click", () => this.clearFilters());
+  },
+
+  clearFilters() {
+    this.filters = { search:"", branch:"", department:"", position:"", status:"", dateFrom:"", dateTo:"" };
+    this.currentPage = 1;
+    this.applyFilters();
+    this.renderCurrentPage();
+  },
+
+  applyFilters() {
+    this.filtered = DATA.filterRecords(this.allRecords, this.filters);
+    this.filtered.sort((a, b) => {
+      let va = a[this.sortField] || "", vb = b[this.sortField] || "";
+      if (["dateFiled","periodFrom","timestamp"].includes(this.sortField)) {
+        va = +new Date(va) || 0; vb = +new Date(vb) || 0;
+      }
+      if (va < vb) return this.sortDir === "asc" ? -1 : 1;
+      if (va > vb) return this.sortDir === "asc" ?  1 : -1;
+      return 0;
+    });
+  },
+
+  sort(field) {
+    this.sortDir   = this.sortField === field && this.sortDir === "asc" ? "desc" : "asc";
+    this.sortField = field;
+    this.applyFilters();
+    this.updateTableOnly();
+  },
+
+  // Lightweight re-render — only replace table area, not filter panel
+  updateTableOnly() {
+    const tableArea = document.getElementById("tableArea");
+    if (tableArea) {
+      tableArea.innerHTML = this.tableHTML(this.filtered);
+    } else {
+      this.renderCurrentPage();
+    }
+    const tagsArea = document.getElementById("filterTagsArea");
+    if (tagsArea) tagsArea.innerHTML = this.renderFilterTags();
+    this.populateFilters();
+  },
+
+  removeFilter(key) {
+    this.filters[key] = "";
+    this.currentPage  = 1;
+    this.applyFilters();
+    this.updateTableOnly();
+  },
+
+  // ── Filter Tag HTML ──────────────────────────────────────────
+  renderFilterTags() {
+    const tags = [];
+    if (this.filters.search)     tags.push({ key:"search",     label:"Search: " + this.filters.search });
+    if (this.filters.branch)     tags.push({ key:"branch",     label:"Branch: " + this.filters.branch });
+    if (this.filters.department) tags.push({ key:"department", label:"Dept: "   + this.filters.department });
+    if (this.filters.position)   tags.push({ key:"position",   label:"Role: "   + this.filters.position });
+    if (this.filters.status)     tags.push({ key:"status",     label:"Status: " + (DATA.STATUS_LABELS[this.filters.status]?.label || this.filters.status) });
+    if (this.filters.dateFrom)   tags.push({ key:"dateFrom",   label:"From: "   + this.filters.dateFrom });
+    if (this.filters.dateTo)     tags.push({ key:"dateTo",     label:"To: "     + this.filters.dateTo });
+    if (!tags.length) return "";
+    return `<div class="active-filters">
+      ${tags.map(t => `<span class="filter-tag">${t.label}
+        <button onclick="APP.removeFilter('${t.key}')">×</button>
+      </span>`).join("")}
+    </div>`;
+  },
+
+  // ── Filter Bar HTML ──────────────────────────────────────────
+  filterBarHTML(showStatus = true, showPosition = true) {
+    return `
+    <div class="filters-panel">
+      <h3>🔍 Filter & Search</h3>
+      <div class="filters-grid">
+        <div class="filter-group">
+          <label>Search</label>
+          <div class="search-wrap">
+            <span class="search-icon">🔎</span>
+            <input type="text" id="searchBar"
+              placeholder="Name, branch, dept, errand…"
+              value="${this.filters.search}" />
+          </div>
+        </div>
+        <div class="filter-group">
+          <label>Branch</label>
+          <select id="filterBranch"><option value="">All Branches</option></select>
+        </div>
+        <div class="filter-group">
+          <label>Department</label>
+          <select id="filterDept"><option value="">All Departments</option></select>
+        </div>
+        ${showPosition ? `
+        <div class="filter-group">
+          <label>Position</label>
+          <select id="filterPosition"><option value="">All Positions</option></select>
+        </div>` : ""}
+        ${showStatus ? `
+        <div class="filter-group">
+          <label>Status</label>
+          <select id="filterStatus">
+            <option value="">All Statuses</option>
+            ${Object.entries(DATA.STATUS_LABELS).map(([k, v]) =>
+              `<option value="${k}" ${this.filters.status===k?"selected":""}>${v.label}</option>`
+            ).join("")}
+          </select>
+        </div>` : ""}
+        <div class="filter-group">
+          <label>Date From</label>
+          <input type="date" id="filterDateFrom" value="${this.filters.dateFrom}" />
+        </div>
+        <div class="filter-group">
+          <label>Date To</label>
+          <input type="date" id="filterDateTo" value="${this.filters.dateTo}" />
+        </div>
+        <div class="filter-group" style="justify-content:flex-end">
+          <label>&nbsp;</label>
+          <button class="btn-clear-filters" id="btnClearFilters">✕ Clear All</button>
+        </div>
+      </div>
+      <div id="filterTagsArea">${this.renderFilterTags()}</div>
+    </div>`;
+  },
+
+  // ── Stats Cards ──────────────────────────────────────────────
+  statsCardsHTML(records) {
+    const stats = DATA.computeStats(records);
+    const pct   = (n) => stats.total ? ((n/stats.total)*100).toFixed(1)+"%" : "0%";
+    return `
+    <div class="stats-grid">
+      <div class="stat-card blue">
+        <div class="stat-label">Total Records</div>
+        <div class="stat-value">${stats.total}</div>
+        <div class="stat-sub">All entries</div>
+      </div>
+      <div class="stat-card green">
+        <div class="stat-label">Complete</div>
+        <div class="stat-value">${stats.byStatus["complete"]||0}</div>
+        <div class="stat-sub">${pct(stats.byStatus["complete"]||0)} of records</div>
+      </div>
+      <div class="stat-card yellow">
+        <div class="stat-label">Missing Time-In</div>
+        <div class="stat-value">${stats.byStatus["missing-timein"]||0}</div>
+        <div class="stat-sub">${pct(stats.byStatus["missing-timein"]||0)} of records</div>
+      </div>
+      <div class="stat-card orange">
+        <div class="stat-label">Missing Time-Out</div>
+        <div class="stat-value">${stats.byStatus["missing-timeout"]||0}</div>
+        <div class="stat-sub">${pct(stats.byStatus["missing-timeout"]||0)} of records</div>
+      </div>
+      <div class="stat-card red">
+        <div class="stat-label">No Records</div>
+        <div class="stat-value">${(stats.byStatus["missing-both"]||0)+(stats.byStatus["no-record"]||0)}</div>
+        <div class="stat-sub">${pct((stats.byStatus["missing-both"]||0)+(stats.byStatus["no-record"]||0))} of records</div>
+      </div>
+    </div>`;
+  },
+
+  // ── Records Table ────────────────────────────────────────────
+  tableHTML(records) {
+    const start = (this.currentPage - 1) * this.pageSize;
+    const paged = records.slice(start, start + this.pageSize);
+    const total = records.length;
+    const pages = Math.ceil(total / this.pageSize);
+
+    const si = (f) => {
+      const cls = this.sortField === f ? "sorted" : "";
+      const ico = this.sortField === f ? (this.sortDir === "asc" ? "↑" : "↓") : "↕";
+      return { cls, ico };
+    };
+
+    const rows = paged.length
+      ? paged.map((r, i) => {
+          const status = DATA.getStatus(r);
+          const sl     = DATA.STATUS_LABELS[status];
+          // index within filtered array
+          const realIdx = start + i;
+          return `<tr>
+            <td style="font-size:.72rem;color:var(--slate);font-family:var(--font-mono);width:40px">${start+i+1}</td>
+            <td style="min-width:160px">
+              <div class="employee-name">${r.name || "—"}</div>
+              <div class="employee-sub">${r.position || ""}</div>
+            </td>
+            <td style="white-space:nowrap">${r.branch || "—"}</td>
+            <td style="white-space:nowrap">${r.department || "—"}</td>
+            <td style="white-space:nowrap;font-size:.8rem">${r.dateFiled || "—"}</td>
+            <td>
+              <span style="font-family:var(--font-mono);font-size:.8rem;font-weight:600;
+                color:${r.timeOut ? "var(--green-tx)" : "var(--red-tx)"}">
+                ${r.timeOut || "✗ None"}
+              </span>
+            </td>
+            <td>
+              <span style="font-family:var(--font-mono);font-size:.8rem;font-weight:600;
+                color:${r.timeIn ? "var(--green-tx)" : "var(--red-tx)"}">
+                ${r.timeIn || "✗ None"}
+              </span>
+            </td>
+            <td><span class="badge badge-${status}">${sl.label}</span></td>
+            <td style="white-space:nowrap">
+              <button class="btn-view" onclick="APP.viewRecord(${realIdx})">👁 View</button>
+            </td>
+          </tr>`;
+        }).join("")
+      : `<tr><td colspan="9">
+           <div class="empty-state">
+             <div class="e-icon">🔍</div>
+             <h3>No records match your filters</h3>
+             <p>Try adjusting the search or filter criteria.</p>
+           </div>
+         </td></tr>`;
+
+    // Pagination
+    let paginHTML = "";
+    if (pages > 1) {
+      const btns = [];
+      btns.push(`<button onclick="APP.goPage(${this.currentPage-1})" ${this.currentPage<=1?"disabled":""}>‹</button>`);
+      for (let p = 1; p <= pages; p++) {
+        if (p===1 || p===pages || Math.abs(p-this.currentPage)<=2) {
+          btns.push(`<button class="${p===this.currentPage?"active":""}" onclick="APP.goPage(${p})">${p}</button>`);
+        } else if (btns[btns.length-1]?.outerHTML?.includes("…") === false && !btns[btns.length-1]?.innerHTML?.includes("…")) {
+          btns.push(`<button disabled style="border:none;background:none">…</button>`);
+        }
+      }
+      btns.push(`<button onclick="APP.goPage(${this.currentPage+1})" ${this.currentPage>=pages?"disabled":""}>›</button>`);
+      paginHTML = `
+        <div class="pagination">
+          <span class="info">Showing <strong>${Math.min(start+1,total)}–${Math.min(start+this.pageSize,total)}</strong> of <strong>${total}</strong> records</span>
+          <div style="display:flex;align-items:center;gap:.5rem">
+            <span style="font-size:.78rem;color:var(--slate)">Rows:</span>
+            <select style="font-size:.78rem;padding:.2rem .4rem;border:1px solid var(--border);border-radius:6px;background:var(--surface)"
+              onchange="APP.pageSize=+this.value;APP.currentPage=1;APP.updateTableOnly()">
+              ${[15,25,50,100].map(n => `<option value="${n}" ${this.pageSize===n?"selected":""}>${n}</option>`).join("")}
+            </select>
+            <div class="pagination-btns">${btns.join("")}</div>
+          </div>
+        </div>`;
+    }
+
+    const { ico: ico1, cls: cls1 } = si("name");
+    const { ico: ico2, cls: cls2 } = si("branch");
+    const { ico: ico3, cls: cls3 } = si("department");
+    const { ico: ico4, cls: cls4 } = si("dateFiled");
+
+    return `
+    <div class="table-card">
+      <div class="table-header">
+        <span class="t-count"><strong>${total}</strong> record${total!==1?"s":""} found</span>
+        <div class="status-legend">
+          ${Object.entries(DATA.STATUS_LABELS).map(([k,v])=>
+            `<span class="legend-item">
+              <span class="legend-dot" style="background:${v.color}"></span>${v.label}
+            </span>`).join("")}
+        </div>
+      </div>
+      <div class="table-scroll">
+        <table>
+          <thead>
+            <tr>
+              <th>#</th>
+              <th class="${cls1}" onclick="APP.sort('name')">Employee <span class="sort-icon">${ico1}</span></th>
+              <th class="${cls2}" onclick="APP.sort('branch')">Branch <span class="sort-icon">${ico2}</span></th>
+              <th class="${cls3}" onclick="APP.sort('department')">Department <span class="sort-icon">${ico3}</span></th>
+              <th class="${cls4}" onclick="APP.sort('dateFiled')">Date Filed <span class="sort-icon">${ico4}</span></th>
+              <th>Time-Out</th>
+              <th>Time-In</th>
+              <th>Status</th>
+              <th>Action</th>
+            </tr>
+          </thead>
+          <tbody>${rows}</tbody>
+        </table>
+      </div>
+      ${paginHTML}
+    </div>`;
+  },
+
+  goPage(p) {
+    const pages = Math.ceil(this.filtered.length / this.pageSize);
+    if (p < 1 || p > pages) return;
+    this.currentPage = p;
+    this.updateTableOnly();
+    window.scrollTo({ top: 0, behavior: "smooth" });
+  },
+
+  // ── Page: Dashboard ──────────────────────────────────────────
+  renderDashboard() {
+    const stats = DATA.computeStats(this.allRecords);
+
+    const breakdownHTML = (obj, max = 8) => {
+      const entries = Object.entries(obj).sort((a,b)=>b[1]-a[1]).slice(0,max);
+      const maxVal  = entries[0]?.[1] || 1;
+      if (!entries.length) return `<div style="color:var(--slate);font-size:.82rem">No data</div>`;
+      return entries.map(([k,v]) => `
+        <div class="breakdown-row">
+          <span class="br-label" title="${k||'Unknown'}">${k||"Unknown"}</span>
+          <div class="br-bar-wrap">
+            <div class="br-bar" style="width:${Math.round((v/maxVal)*100)}%"></div>
+          </div>
+          <span class="br-count">${v}</span>
+        </div>`).join("");
+    };
+
+    // Donut chart data
+    const donutData = [
+      { value: stats.byStatus["complete"]||0,        color: "#22c55e" },
+      { value: stats.byStatus["missing-timein"]||0,  color: "#eab308" },
+      { value: stats.byStatus["missing-timeout"]||0, color: "#f97316" },
+      { value: stats.byStatus["missing-both"]||0,    color: "#ef4444" },
+      { value: stats.byStatus["no-record"]||0,       color: "#dc2626" },
+    ];
+
+    const alertRecords = this.allRecords
+      .filter(r => DATA.getStatus(r) !== "complete")
+      .slice(0, 10);
+
+    document.getElementById("pageBody").innerHTML = `
+      ${this.statsCardsHTML(this.allRecords)}
+
+      <div style="display:grid;grid-template-columns:1fr 1fr 280px;gap:1.25rem;margin-bottom:1.25rem">
+        <div class="table-card" style="padding:1.25rem">
+          <div class="section-title" style="margin-bottom:.9rem">📍 Records by Branch</div>
+          <div class="breakdown-list">${breakdownHTML(stats.byBranch)}</div>
+        </div>
+        <div class="table-card" style="padding:1.25rem">
+          <div class="section-title" style="margin-bottom:.9rem">🏢 Records by Department</div>
+          <div class="breakdown-list">${breakdownHTML(stats.byDept)}</div>
+        </div>
+        <div class="table-card" style="padding:1.25rem;display:flex;flex-direction:column;align-items:center">
+          <div class="section-title" style="margin-bottom:.9rem;align-self:flex-start">🎯 Status Mix</div>
+          ${UI.miniDonut(donutData, 120)}
+          <div style="margin-top:1rem;display:flex;flex-direction:column;gap:.45rem;width:100%">
+            ${Object.entries(DATA.STATUS_LABELS).map(([k,v]) => `
+              <div style="display:flex;align-items:center;justify-content:space-between;font-size:.75rem">
+                <span style="display:flex;align-items:center;gap:.4rem">
+                  <span style="width:9px;height:9px;border-radius:3px;background:${v.color};display:inline-block"></span>
+                  ${v.label}
+                </span>
+                <strong>${stats.byStatus[k]||0}</strong>
+              </div>`).join("")}
+          </div>
+        </div>
+      </div>
+
+      <div class="table-card">
+        <div class="table-header">
+          <span style="font-size:.85rem;font-weight:700;color:var(--navy)">
+            ⚠️ Records Needing Attention
+            <span style="margin-left:.5rem;background:#fef2f2;color:#991b1b;border:1px solid #fca5a5;border-radius:99px;font-size:.7rem;padding:2px 9px;font-weight:700">
+              ${alertRecords.length > 0 ? (this.allRecords.filter(r=>DATA.getStatus(r)!=="complete").length) + " total" : "All clear"}
+            </span>
+          </span>
+          ${alertRecords.length ? `<button class="btn-view" onclick="APP.navigate('alerts')">See All Alerts →</button>` : ""}
+        </div>
+        ${alertRecords.length ? `
+        <div class="table-scroll">
+          <table>
+            <thead><tr>
+              <th>Employee</th><th>Branch</th><th>Department</th>
+              <th>Date Filed</th><th>Time-Out</th><th>Time-In</th><th>Status</th><th>Action</th>
+            </tr></thead>
+            <tbody>
+              ${alertRecords.map(r => {
+                const st = DATA.getStatus(r);
+                const sl = DATA.STATUS_LABELS[st];
+                const ri = this.allRecords.indexOf(r);
+                return `<tr>
+                  <td><div class="employee-name">${r.name||"—"}</div></td>
+                  <td>${r.branch||"—"}</td>
+                  <td>${r.department||"—"}</td>
+                  <td style="font-size:.8rem">${r.dateFiled||"—"}</td>
+                  <td><span style="font-family:var(--font-mono);font-size:.8rem;color:${r.timeOut?"var(--green-tx)":"var(--red-tx)"};font-weight:600">${r.timeOut||"✗ None"}</span></td>
+                  <td><span style="font-family:var(--font-mono);font-size:.8rem;color:${r.timeIn?"var(--green-tx)":"var(--red-tx)"};font-weight:600">${r.timeIn||"✗ None"}</span></td>
+                  <td><span class="badge badge-${st}">${sl.label}</span></td>
+                  <td><button class="btn-view" onclick="APP.viewRecordDirect(${ri})">👁 View</button></td>
+                </tr>`;
+              }).join("")}
+            </tbody>
+          </table>
+        </div>` : `
+        <div class="empty-state">
+          <div class="e-icon">✅</div>
+          <h3>No missing time records</h3>
+          <p>All loaded records have complete time-in and time-out data.</p>
+        </div>`}
+      </div>`;
+  },
+
+  // ── Page: Records ────────────────────────────────────────────
+  renderRecords() {
+    document.getElementById("pageBody").innerHTML = `
+      ${this.filterBarHTML()}
+      <div id="tableArea">${this.tableHTML(this.filtered)}</div>`;
+    this.populateFilters();
+    this.bindFilterEvents();
+  },
+
+  // ── Page: Alerts ─────────────────────────────────────────────
+  renderAlerts() {
+    const alertRecords = this.allRecords.filter(r => DATA.getStatus(r) !== "complete");
+    // Apply further filters on top
+    const shown = DATA.filterRecords(alertRecords, this.filters);
+    this.filtered = shown;
+
+    document.getElementById("pageBody").innerHTML = `
+      ${this.statsCardsHTML(alertRecords)}
+      ${this.filterBarHTML(true, false)}
+      <div id="tableArea">${this.tableHTML(shown)}</div>`;
+    this.populateFilters();
+    this.bindFilterEvents();
+  },
+
+  // ── Page: Summary ────────────────────────────────────────────
+  renderSummary() {
+    const stats = DATA.computeStats(this.filtered);
+
+    const summaryTable = (obj, title, icon) => {
+      const entries = Object.entries(obj).sort((a,b)=>b[1]-a[1]);
+      if (!entries.length) return "";
+      const total = entries.reduce((s,[,v])=>s+v,0);
+      return `
+      <div class="table-card" style="padding:1.25rem">
+        <div class="section-title" style="margin-bottom:.9rem">${icon} By ${title}</div>
+        <table style="font-size:.82rem">
+          <thead><tr>
+            <th style="width:40%">${title}</th>
+            <th>Count</th>
+            <th>Distribution</th>
+          </tr></thead>
+          <tbody>
+            ${entries.map(([k,v]) => `
+            <tr>
+              <td style="font-weight:500">${k||"Unknown"}</td>
+              <td><strong>${v}</strong></td>
+              <td>
+                <div style="display:flex;align-items:center;gap:.6rem">
+                  <div style="flex:1;min-width:80px;height:7px;background:var(--border);border-radius:4px;overflow:hidden">
+                    <div style="height:100%;background:var(--accent);border-radius:4px;width:${((v/total)*100).toFixed(1)}%"></div>
+                  </div>
+                  <span style="font-size:.75rem;color:var(--slate);width:40px;text-align:right">${((v/total)*100).toFixed(1)}%</span>
+                </div>
+              </td>
+            </tr>`).join("")}
+          </tbody>
+        </table>
+      </div>`;
+    };
+
+    document.getElementById("pageBody").innerHTML = `
+      ${this.statsCardsHTML(this.filtered)}
+
+      <!-- Date range quick filter -->
+      <div class="filters-panel" style="margin-bottom:1.25rem">
+        <h3>📅 Date Range & Filters</h3>
+        <div style="display:flex;flex-wrap:wrap;gap:.75rem;align-items:flex-end">
+          <div class="filter-group">
+            <label>Branch</label>
+            <select id="filterBranch2" onchange="APP.filters.branch=this.value;APP.applyFilters();APP.renderSummary()">
+              <option value="">All Branches</option>
+            </select>
+          </div>
+          <div class="filter-group">
+            <label>Department</label>
+            <select id="filterDept2" onchange="APP.filters.department=this.value;APP.applyFilters();APP.renderSummary()">
+              <option value="">All Departments</option>
+            </select>
+          </div>
+          <div class="filter-group">
+            <label>From</label>
+            <input type="date" value="${this.filters.dateFrom}"
+              onchange="APP.filters.dateFrom=this.value;APP.applyFilters();APP.renderSummary()"
+              style="padding:.5rem .75rem;border:1.5px solid var(--border);border-radius:8px;font-size:.875rem;height:38px" />
+          </div>
+          <div class="filter-group">
+            <label>To</label>
+            <input type="date" value="${this.filters.dateTo}"
+              onchange="APP.filters.dateTo=this.value;APP.applyFilters();APP.renderSummary()"
+              style="padding:.5rem .75rem;border:1.5px solid var(--border);border-radius:8px;font-size:.875rem;height:38px" />
+          </div>
+          <button class="btn-clear-filters"
+            onclick="APP.filters.dateFrom='';APP.filters.dateTo='';APP.filters.branch='';APP.filters.department='';APP.applyFilters();APP.renderSummary()">
+            ✕ Clear
+          </button>
+        </div>
+        ${this.renderFilterTags()}
+      </div>
+
+      <div style="display:grid;grid-template-columns:1fr 1fr;gap:1.25rem;margin-bottom:1.25rem">
+        ${summaryTable(stats.byBranch,     "Branch",     "📍")}
+        ${summaryTable(stats.byDept,       "Department", "🏢")}
+      </div>
+      ${summaryTable(stats.byDate, "Date Filed", "📅")}`;
+
+    this.populateFilters();
+  },
+
+  // ── View Record Modal ────────────────────────────────────────
+  viewRecord(idx) {
+    const r = this.filtered[idx];
+    if (!r) return;
+    this._openModal(r);
+  },
+
+  viewRecordDirect(idx) {
+    const r = this.allRecords[idx];
+    if (!r) return;
+    this._openModal(r);
+  },
+
+  _openModal(r) {
+    const status = DATA.getStatus(r);
+    const sl     = DATA.STATUS_LABELS[status];
+
+    // All records for this employee
+    const empRecords = this.allRecords.filter(x =>
+      x.name.trim().toLowerCase() === r.name.trim().toLowerCase()
+    );
+    const empStats = DATA.computeStats(empRecords);
+
+    // Date breakdown for this employee
+    const byDate   = Object.entries(empStats.byDate).sort((a,b)=>new Date(a[0])-new Date(b[0]));
+
+    document.getElementById("modalTitle").textContent    = r.name || "Employee Record";
+    document.getElementById("modalSubtitle").textContent =
+      [r.position, r.department, r.branch].filter(Boolean).join(" · ");
+
+    const val = (v, cls="") => v
+      ? `<span class="${cls}">${v}</span>`
+      : `<span class="missing">Not recorded</span>`;
+
+    const empDonutData = [
+      { value: empStats.byStatus["complete"]||0,        color: "#22c55e" },
+      { value: empStats.byStatus["missing-timein"]||0,  color: "#eab308" },
+      { value: empStats.byStatus["missing-timeout"]||0, color: "#f97316" },
+      { value: (empStats.byStatus["missing-both"]||0)+(empStats.byStatus["no-record"]||0), color: "#ef4444" },
+    ];
+
+    document.getElementById("modalBody").innerHTML = `
+
+      <!-- Summary counts for this employee -->
+      <div class="modal-stats">
+        <div class="modal-stat-item">
+          <div class="ms-val">${empRecords.length}</div>
+          <div class="ms-lbl">Total Entries</div>
+        </div>
+        <div class="modal-stat-item">
+          <div class="ms-val" style="color:var(--green-tx)">${empStats.byStatus["complete"]||0}</div>
+          <div class="ms-lbl">Complete</div>
+        </div>
+        <div class="modal-stat-item">
+          <div class="ms-val" style="color:var(--orange-tx)">
+            ${(empStats.byStatus["missing-timein"]||0)+(empStats.byStatus["missing-timeout"]||0)}
+          </div>
+          <div class="ms-lbl">Incomplete</div>
+        </div>
+        <div class="modal-stat-item">
+          <div class="ms-val" style="color:var(--red-tx)">
+            ${(empStats.byStatus["missing-both"]||0)+(empStats.byStatus["no-record"]||0)}
+          </div>
+          <div class="ms-lbl">No Records</div>
+        </div>
+      </div>
+
+      <!-- Status donut + breakdown -->
+      <div style="display:flex;gap:1.5rem;margin-bottom:1.5rem;align-items:center">
+        ${UI.miniDonut(empDonutData, 90)}
+        <div style="flex:1;display:flex;flex-direction:column;gap:.35rem">
+          ${Object.entries(DATA.STATUS_LABELS).map(([k,v]) => {
+            const cnt = (k==="missing-both"||k==="no-record")
+              ? (empStats.byStatus["missing-both"]||0)+(empStats.byStatus["no-record"]||0)
+              : (empStats.byStatus[k]||0);
+            if (k==="no-record") return "";
+            return `<div style="display:flex;align-items:center;gap:.6rem;font-size:.78rem">
+              <span style="width:10px;height:10px;border-radius:3px;background:${v.color};flex-shrink:0"></span>
+              <span style="flex:1;color:var(--navy-soft)">${k==="missing-both"?"No Records":v.label}</span>
+              <strong style="color:var(--navy)">${cnt}</strong>
+            </div>`;
+          }).join("")}
+        </div>
+        <div style="display:flex;flex-direction:column;gap:.35rem">
+          ${Object.entries(empStats.byBranch).map(([k,v]) => `
+            <div style="font-size:.78rem;color:var(--slate)">📍 <strong style="color:var(--navy)">${k}</strong>: ${v}</div>`).join("")}
+          ${Object.entries(empStats.byDept).map(([k,v]) => `
+            <div style="font-size:.78rem;color:var(--slate)">🏢 <strong style="color:var(--navy)">${k}</strong>: ${v}</div>`).join("")}
+        </div>
+      </div>
+
+      <!-- This specific record's detail -->
+      <div style="background:var(--surface);border:1px solid var(--border);border-radius:var(--radius);padding:1.1rem;margin-bottom:1.5rem">
+        <div class="section-title" style="margin-bottom:.85rem">📄 This Record
+          <span class="badge badge-${status}" style="margin-left:.6rem">${sl.label}</span>
+        </div>
+        <div class="detail-grid">
+          <div class="detail-item">
+            <span class="d-label">Full Name</span>
+            <span class="d-value">${val(r.name)}</span>
+          </div>
+          <div class="detail-item">
+            <span class="d-label">Date Filed</span>
+            <span class="d-value">${val(UI.formatDate(r.dateFiled))}</span>
+          </div>
+          <div class="detail-item">
+            <span class="d-label">Branch</span>
+            <span class="d-value">${val(r.branch)}</span>
+          </div>
+          <div class="detail-item">
+            <span class="d-label">Department</span>
+            <span class="d-value">${val(r.department)}</span>
+          </div>
+          <div class="detail-item">
+            <span class="d-label">Position</span>
+            <span class="d-value">${val(r.position)}</span>
+          </div>
+          <div class="detail-item">
+            <span class="d-label">Errand Place / Area</span>
+            <span class="d-value">${val(r.errandPlace)}</span>
+          </div>
+          <div class="detail-item">
+            <span class="d-label">Period Covered</span>
+            <span class="d-value">${val(UI.formatDateRange(r.periodFrom, r.periodTo))}</span>
+          </div>
+          <div class="detail-item">
+            <span class="d-label">Submission Timestamp</span>
+            <span class="d-value">${val(r.timestamp)}</span>
+          </div>
+          <div class="detail-item">
+            <span class="d-label">Time-Out</span>
+            <span class="d-value ${!r.timeOut ? 'missing' : ''}" style="font-family:var(--font-mono);font-size:.95rem;font-weight:600;color:${r.timeOut?'var(--green-tx)':'var(--red-tx)'}">
+              ${r.timeOut || "✗ Not recorded"}
+            </span>
+          </div>
+          <div class="detail-item">
+            <span class="d-label">Time-In</span>
+            <span class="d-value ${!r.timeIn ? 'missing' : ''}" style="font-family:var(--font-mono);font-size:.95rem;font-weight:600;color:${r.timeIn?'var(--green-tx)':'var(--red-tx)'}">
+              ${r.timeIn || "✗ Not recorded"}
+            </span>
+          </div>
+          <div class="detail-item">
+            <span class="d-label">No Time In/Out Flag</span>
+            <span class="d-value">${val(r.noTimeInOut)}</span>
+          </div>
+        </div>
+      </div>
+
+      <!-- All entries for this employee -->
+      <div class="section-title" style="margin-bottom:.85rem">
+        📊 All Entries for This Employee
+        <span style="margin-left:.5rem;font-size:.8rem;font-weight:400;color:var(--slate)">(${empRecords.length} total)</span>
+      </div>
+      <div class="table-scroll">
+        <table>
+          <thead><tr>
+            <th>#</th>
+            <th>Date Filed</th>
+            <th>Period From</th>
+            <th>Period To</th>
+            <th>Errand Place</th>
+            <th>Time-Out</th>
+            <th>Time-In</th>
+            <th>Status</th>
+          </tr></thead>
+          <tbody>
+            ${empRecords.map((e, i) => {
+              const st  = DATA.getStatus(e);
+              const sl2 = DATA.STATUS_LABELS[st];
+              const isThis = e === r;
+              return `<tr style="${isThis?"background:var(--accent-bg);font-weight:600":""}">
+                <td style="font-size:.72rem;color:var(--slate)">${i+1}</td>
+                <td style="font-size:.8rem">${UI.formatDate(e.dateFiled)||"—"}</td>
+                <td style="font-size:.8rem">${UI.formatDate(e.periodFrom)||"—"}</td>
+                <td style="font-size:.8rem">${UI.formatDate(e.periodTo)||"—"}</td>
+                <td style="font-size:.8rem;max-width:120px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap" title="${e.errandPlace||""}">${e.errandPlace||"—"}</td>
+                <td style="font-family:var(--font-mono);font-size:.8rem;font-weight:600;color:${e.timeOut?"var(--green-tx)":"var(--red-tx)"}">${e.timeOut||"✗"}</td>
+                <td style="font-family:var(--font-mono);font-size:.8rem;font-weight:600;color:${e.timeIn?"var(--green-tx)":"var(--red-tx)"}">${e.timeIn||"✗"}</td>
+                <td><span class="badge badge-${st}">${sl2.label}</span>${isThis?` <span style="font-size:.68rem;color:var(--accent-d);margin-left:4px">← this</span>`:""}
+                </td>
+              </tr>`;
+            }).join("")}
+          </tbody>
+        </table>
+      </div>
+      <div style="margin-top:1rem;display:flex;gap:.6rem;justify-content:flex-end">
+        <button class="btn-view" onclick="UI.exportCSV(DATA.filterRecords(APP.allRecords,{search:'${r.name.replace(/'/g,"\\'")}'}), '${r.name.replace(/\s+/g,"-")}-records.csv')">
+          ⬇ Export This Employee
+        </button>
+      </div>`;
+
+    document.getElementById("modalOverlay").classList.add("open");
+    document.body.style.overflow = "hidden";
+  },
+
+  closeModal(event, force = false) {
+    if (!force && event && event.target !== document.getElementById("modalOverlay")) return;
+    document.getElementById("modalOverlay").classList.remove("open");
+    document.body.style.overflow = "";
+  },
+
+  // ── Export / Print ───────────────────────────────────────────
+  exportCurrent() {
+    UI.exportCSV(this.filtered);
+    UI.toast(`Exported ${this.filtered.length} records to CSV.`, "success");
+  },
+
+  printCurrent() {
+    UI.printTable(this.filtered, document.getElementById("pageTitle").textContent);
+  },
+};
+
+// Escape key closes modal
+document.addEventListener("keydown", e => {
+  if (e.key === "Escape") APP.closeModal(null, true);
+});
+
+APP.init();
+</script>
+</body>
+</html>

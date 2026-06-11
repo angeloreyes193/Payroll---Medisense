@@ -1,0 +1,111 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Login — Payroll Tracker</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="css/styles.css" />
+</head>
+<body>
+
+<div class="login-wrapper">
+
+  <!-- Brand Panel -->
+  <div class="login-brand">
+    <div class="brand-icon">📋</div>
+    <h1>Medisense - HR<br>Payroll Tracker</h1>
+    <p>Monitor employee time records, detect missing entries, and process payroll accurately.</p>
+
+    <div class="login-features">
+      <div class="login-feature"><span class="dot"></span>Real-time data from Google Sheets</div>
+      <div class="login-feature"><span class="dot"></span>Missing time-in / time-out alerts</div>
+      <div class="login-feature"><span class="dot"></span>Filter by branch, department & date</div>
+      <div class="login-feature"><span class="dot"></span>Per-employee attendance breakdown</div>
+    </div>
+  </div>
+
+  <!-- Form Panel -->
+  <div class="login-form-panel">
+    <h2>Welcome back</h2>
+    <p class="subtitle">Sign in to access the payroll tracker</p>
+
+    <div class="login-error" id="loginError">
+      ⚠️ <span id="loginErrorMsg">Invalid username or password.</span>
+    </div>
+
+    <div class="form-group">
+      <label for="username">Username</label>
+      <div class="input-wrap">
+        <span class="icon">👤</span>
+        <input type="text" id="username" placeholder="Enter your username" autocomplete="username" />
+      </div>
+    </div>
+
+    <div class="form-group">
+      <label for="password">Password</label>
+      <div class="input-wrap">
+        <span class="icon">🔒</span>
+        <input type="password" id="password" placeholder="Enter your password" autocomplete="current-password" />
+        <button class="eye-btn" id="eyeBtn" type="button" aria-label="Toggle password visibility">👁️</button>
+      </div>
+    </div>
+
+    <button class="btn-login" id="loginBtn">Sign In</button>
+
+    <!-- Demo Credentials -->
+    <div class="demo-creds">
+      <p>Demo Credentials</p>
+      <table>
+        <tr><td>admin</td>   <td>Admin@2025</td>   <td>Administrator</td></tr>
+        <tr><td>hr</td>      <td>HR@2025</td>       <td>HR Officer</td></tr>
+        <tr><td>payroll</td> <td>Pay@2025</td>      <td>Payroll Staff</td></tr>
+      </table>
+    </div>
+  </div>
+
+</div>
+
+<script src="js/auth.js"></script>
+<script>
+  // Redirect if already logged in
+  if (AUTH.getSession()) window.location.href = "dashboard.html";
+
+  const loginBtn  = document.getElementById("loginBtn");
+  const errorBox  = document.getElementById("loginError");
+  const errorMsg  = document.getElementById("loginErrorMsg");
+  const eyeBtn    = document.getElementById("eyeBtn");
+  const pwInput   = document.getElementById("password");
+
+  eyeBtn.addEventListener("click", () => {
+    const show = pwInput.type === "password";
+    pwInput.type = show ? "text" : "password";
+    eyeBtn.textContent = show ? "🙈" : "👁️";
+  });
+
+  function doLogin() {
+    const u = document.getElementById("username").value.trim();
+    const p = document.getElementById("password").value;
+    loginBtn.textContent = "Signing in…";
+    loginBtn.disabled = true;
+
+    setTimeout(() => {
+      const result = AUTH.login(u, p);
+      if (result.success) {
+        window.location.href = "dashboard.html";
+      } else {
+        errorMsg.textContent = result.message;
+        errorBox.classList.add("visible");
+        loginBtn.textContent = "Sign In";
+        loginBtn.disabled = false;
+      }
+    }, 400);
+  }
+
+  loginBtn.addEventListener("click", doLogin);
+  document.addEventListener("keydown", e => { if (e.key === "Enter") doLogin(); });
+</script>
+</body>
+</html>
